@@ -124,6 +124,26 @@ jobs:
             const fn = await import(`${process.env.GITHUB_WORKSPACE}/scripts/post-calibration-comment.mjs`);
             await fn.default(github, context, '/tmp/aggregate.json');
 
+      # The gate must go RED when calibration measured nothing (0 apps booted) or
+      # any wired kind falls below threshold. Previously the job passed green on an
+      # empty aggregate (precision=1/recall=1) — a false-assurance bug. Runs after
+      # the comment so the PR still shows why it failed.
+      - name: Enforce calibration actually ran
+        run: |
+          node -e "
+            const a = require('/tmp/aggregate.json');
+            if (a.calibrationRan === false || (a.appsIncluded || []).length === 0) {
+              console.error('::error::Calibration produced NO data — 0 bench apps came up (health-check timeout / SurfaceMCP not started). The gate must not pass green on zero data.');
+              process.exit(1);
+            }
+            const v = a.thresholdViolations || [];
+            if (v.length > 0) {
+              console.error('::error::Calibration threshold violations: ' + v.join(', '));
+              process.exit(1);
+            }
+            console.log('Calibration ran: ' + (a.appsIncluded || []).join(', ') + ' (tp=' + a.overall.tp + ' fp=' + a.overall.fp + ' fn=' + a.overall.fn + ')');
+          "
+
       - name: Update README calibration block (push to main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |

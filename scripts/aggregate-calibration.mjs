@@ -38,18 +38,21 @@ for (const p of reportPaths) {
   }
 }
 if (reports.length === 0) {
-  // Every bench app failed (likely health-check timeout or threshold violation
-  // upstream in BugHunter-bench). Emit a vacuous aggregate so the workflow can
-  // continue and upload the artifact showing which apps failed; exit cleanly so
-  // CI doesn't go red on bench-app flake.
-  process.stderr.write('All bench apps failed; emitting empty aggregate.\n');
+  // Every bench app failed to produce a report (health-check timeout, missing
+  // SurfaceMCP, etc.). This is NOT a pass — the gate measured nothing. Flag
+  // `calibrationRan: false` with null precision/recall (never 1.0 — that false
+  // green is the bug this replaces) so the comment renders a failure and the
+  // calibrate.yml "Enforce calibration ran" step turns the check red. We still
+  // exit 0 so the artifact uploads and the PR comment posts.
+  process.stderr.write('All bench apps failed to produce a report — calibration did NOT run.\n');
   process.stdout.write(JSON.stringify({
     version: 1,
     schemaVersion: 'v0.44.0',
     generatedAt: new Date().toISOString(),
+    calibrationRan: false,
     appsIncluded: [],
     appsFailed,
-    overall: { totalClusters: 0, totalGoldEntries: 0, tp: 0, fp: 0, fn: 0, tn: 0, precision: 1.0, recall: 1.0, f1: 0 },
+    overall: { totalClusters: 0, totalGoldEntries: 0, tp: 0, fp: 0, fn: 0, tn: 0, precision: null, recall: null, f1: null },
     perKind: {},
     thresholdViolations: [],
   }, null, 2) + '\n');
@@ -124,6 +127,7 @@ const aggregate = {
   version: 1,
   schemaVersion: 'v0.44.0',
   generatedAt: new Date().toISOString(),
+  calibrationRan: true,
   bughunterVersion: reports[0]?.bughunterVersion ?? 'unknown',
   bughunterCommit: reports[0]?.bughunterCommit ?? 'unknown',
   appsIncluded: reports.map(r => r.benchAppId),
