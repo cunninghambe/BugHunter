@@ -220,3 +220,59 @@ describe('matchClustersToGold — edge cases', () => {
     expect(outcomes.filter(o => o.kind === 'false_positive')).toHaveLength(1);
   });
 });
+
+describe('matchClustersToGold — normalizedMessage is a tiebreaker, not a hard gate', () => {
+  it('matches on kind + location even when normalizedMessage does not appear in output', () => {
+    // The bench gold authors normalizedMessage as a semantic label
+    // ("homepage-multiple-h1") that never appears verbatim in detector output.
+    // kind + location is sufficient to confirm the planted bug was found.
+    const cluster = makeCluster({
+      id: 'ck_seo', kind: 'seo_h1_missing_or_multiple', bugIdentity: 'seo0h10000000000',
+      signatureKey: 'unknown|seo_h1_missing_or_multiple|/|2',
+      rootCause: 'Page "/" has 2 <h1> element(s) — exactly 1 is required',
+    });
+    const gold = makeGold({
+      goldId: 'nb-h1', kind: 'seo_h1_missing_or_multiple', bugIdentity: undefined,
+      structuralMatch: { kind: 'seo_h1_missing_or_multiple', normalizedLocation: '/', normalizedMessage: 'homepage-multiple-h1' },
+    });
+    const { outcomes, ambiguities } = matchClustersToGold([cluster], [gold]);
+    expect(ambiguities).toEqual([]);
+    const tp = outcomes.find(o => o.kind === 'true_positive');
+    expect(tp).toBeDefined();
+    expect(tp && tp.kind === 'true_positive' ? tp.matchVia : undefined).toBe('structural');
+  });
+
+  it('does NOT match when the location genuinely differs', () => {
+    const cluster = makeCluster({
+      id: 'ck_rob', kind: 'seo_robots_blocking_crawl', bugIdentity: 'rob00000000000000',
+      signatureKey: 'unknown|seo_robots_blocking_crawl|/',
+      rootCause: 'robots.txt has "Disallow: /" for User-agent: *',
+    });
+    const gold = makeGold({
+      goldId: 'nb-rob', kind: 'seo_robots_blocking_crawl', bugIdentity: undefined,
+      structuralMatch: { kind: 'seo_robots_blocking_crawl', normalizedLocation: '/robots.txt', normalizedMessage: 'disallow-all' },
+    });
+    const { outcomes } = matchClustersToGold([cluster], [gold]);
+    expect(outcomes.find(o => o.kind === 'true_positive')).toBeUndefined();
+    expect(outcomes.find(o => o.kind === 'false_negative')).toBeDefined();
+  });
+
+  it('uses normalizedMessage to disambiguate multiple same-kind+location candidates', () => {
+    const c1 = makeCluster({ id: 'ck_a', kind: 'dom_error_text', bugIdentity: 'a000000000000000', signatureKey: 'x|dom_error_text|/page', rootCause: 'alpha error shown' });
+    const c2 = makeCluster({ id: 'ck_b', kind: 'dom_error_text', bugIdentity: 'b000000000000000', signatureKey: 'x|dom_error_text|/page', rootCause: 'beta error shown' });
+    const gold = makeGold({ goldId: 'g-dom', kind: 'dom_error_text', bugIdentity: undefined, structuralMatch: { kind: 'dom_error_text', normalizedLocation: '/page', normalizedMessage: 'beta' } });
+    const { outcomes, ambiguities } = matchClustersToGold([c1, c2], [gold]);
+    expect(ambiguities).toEqual([]);
+    const tp = outcomes.find(o => o.kind === 'true_positive');
+    expect(tp && tp.kind === 'true_positive' ? tp.clusterId : undefined).toBe('ck_b');
+  });
+
+  it('is ambiguous when multiple same-kind+location candidates cannot be disambiguated by message', () => {
+    const c1 = makeCluster({ id: 'ck_a', kind: 'dom_error_text', bugIdentity: 'a000000000000000', signatureKey: 'x|dom_error_text|/page', rootCause: 'alpha' });
+    const c2 = makeCluster({ id: 'ck_b', kind: 'dom_error_text', bugIdentity: 'b000000000000000', signatureKey: 'x|dom_error_text|/page', rootCause: 'beta' });
+    const gold = makeGold({ goldId: 'g-dom', kind: 'dom_error_text', bugIdentity: undefined, structuralMatch: { kind: 'dom_error_text', normalizedLocation: '/page', normalizedMessage: 'gamma-not-present' } });
+    const { ambiguities } = matchClustersToGold([c1, c2], [gold]);
+    expect(ambiguities.length).toBe(1);
+    expect(ambiguities[0].goldId).toBe('g-dom');
+  });
+});
