@@ -65,7 +65,7 @@ import { classifyA11yBaseline } from '../classify/a11y-baseline.js';
 import { PlaywrightKeyboardTrapProbe } from '../adapters/keyboard-trap-probe.js';
 import { FocusTracker } from '../adapters/focus-tracker.js';
 import type { FocusAfterActionResult } from '../classify/a11y-baseline.js';
-import { classifySeoCorpus } from '../classify/seo.js';
+import { classifySeoCorpus, isSeoIndexable } from '../classify/seo.js';
 import type { SeoPageInput } from '../classify/seo.js';
 import { harEntriesToCsrfObservations } from '../adapters/har-writer.js';
 import { detectMissingCsrf } from '../security/csrf-detector.js';
@@ -661,8 +661,27 @@ export async function runExecute(opts: ExecuteOptions): Promise<ExecuteResult> {
   if (seoEnabled === true && seoPageInputs.length > 0) {
     const origin = appBaseUrl ?? (pageUrls?.[0] !== undefined ? new URL(pageUrls[0].startsWith('http') ? pageUrls[0] : `http://localhost${pageUrls[0]}`).origin : '');
     const robotsTxt = await fetchRobotsTxt(origin);
+    // Annotate each page with search-indexability via an anonymous reachability
+    // probe (search engines crawl unauthenticated). Auth-gated routes redirect
+    // (3xx) under an anonymous request, so SEO hygiene rules are skipped for them.
+    await Promise.all(seoPageInputs.map(async (page) => {
+      if (page.indexable !== undefined) return;
+      let anonStatus: number | null = null;
+      try {
+        const url = new URL(page.pageRoute, origin).toString();
+        const res = await fetch(url, { redirect: 'manual', headers: {} });
+        anonStatus = res.status;
+      } catch {
+        anonStatus = null;
+      }
+      page.indexable = isSeoIndexable({ anonStatus, metaRobots: page.metaRobots });
+    }));
     seoDetections = classifySeoCorpus({ pages: seoPageInputs, robotsTxt, origin, suppressDuplicateTitles: seoSuppressDuplicateTitles });
-    log.info('seo-corpus: complete', { pagesScraped: seoPageInputs.length, detections: seoDetections.length });
+    log.info('seo-corpus: complete', {
+      pagesScraped: seoPageInputs.length,
+      detections: seoDetections.length,
+      indexablePages: seoPageInputs.filter(p => p.indexable !== false).length,
+    });
   }
 
   return {
