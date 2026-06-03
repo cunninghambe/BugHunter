@@ -105,32 +105,50 @@ export function matchClustersToGold(
         continue;
       }
 
-      const candidates = (byStructural.get(entry.kind) ?? []).filter(c => {
+      // Primary structural signals: kind (index) + normalizedLocation. The gold's
+      // normalizedMessage is authored as a semantic label that rarely appears
+      // verbatim in detector output, so it is a TIEBREAKER among multiple
+      // same-kind+location candidates, not a hard gate. (A single kind+location
+      // candidate is accepted even if the message label does not align.)
+      const sameKindLoc = (byStructural.get(entry.kind) ?? []).filter(c => {
         if (consumedClusterIds.has(c.id)) return false;
-        // Match on normalizedLocation: compare against signatureKey
+        const sig = c.signatureKey ?? '';
+        return sig.includes(sm.normalizedLocation) || sm.normalizedLocation === '*';
+      });
+
+      const messageMatches = (c: BugCluster): boolean => {
         const sig = c.signatureKey ?? '';
         return (
-          sig.includes(sm.normalizedLocation) ||
-          sm.normalizedLocation === '*'
-        ) && (
           sig.includes(sm.normalizedMessage) ||
           c.rootCause.toLowerCase().includes(sm.normalizedMessage.toLowerCase()) ||
           sm.normalizedMessage === '*'
         );
-      });
+      };
 
-      if (candidates.length === 1) {
-        const cluster = candidates[0];
+      let matched: BugCluster | undefined;
+      let ambiguousCandidates: BugCluster[] | undefined;
+      if (sameKindLoc.length === 1) {
+        matched = sameKindLoc[0];
+      } else if (sameKindLoc.length > 1) {
+        // Disambiguate by normalizedMessage; exactly one message-match wins.
+        // 0 or >1 message-matches among multiple location candidates is
+        // genuinely ambiguous — surface as fatal so the gold is tightened.
+        const msgMatched = sameKindLoc.filter(messageMatches);
+        if (msgMatched.length === 1) matched = msgMatched[0];
+        else ambiguousCandidates = sameKindLoc;
+      }
+
+      if (matched !== undefined) {
         outcomes.push({
           kind: 'true_positive',
           goldId: entry.goldId,
-          clusterId: cluster.id,
+          clusterId: matched.id,
           matchVia: 'structural',
           bugKind: entry.kind,
         });
-        consumedClusterIds.add(cluster.id);
-      } else if (candidates.length > 1) {
-        ambiguities.push({ goldId: entry.goldId, candidates: candidates.map(c => c.id) });
+        consumedClusterIds.add(matched.id);
+      } else if (ambiguousCandidates !== undefined) {
+        ambiguities.push({ goldId: entry.goldId, candidates: ambiguousCandidates.map(c => c.id) });
         // Don't emit an outcome for ambiguous matches — caller handles as fatal
       } else if (entry.expected === 'detector_fires') {
         outcomes.push({
