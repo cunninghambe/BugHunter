@@ -29,7 +29,7 @@ import { classifyVitals } from '../classify/vitals.js';
 import { classifyLongTasks } from '../classify/long-tasks.js';
 import { classifyExcessiveRerenders } from '../classify/rerenders.js';
 import { classifyNPlusOne, classifyDedupMissing, classifyCancelMissing } from '../classify/request-hygiene.js';
-import { classifyMissingStateChange, MUTATION_OBSERVER_START_SCRIPT, MUTATION_OBSERVER_STOP_SCRIPT, ARIA_SNAPSHOT_SCRIPT, PORTAL_COUNT_SCRIPT } from '../classify/state-change.js';
+import { classifyMissingStateChange, MUTATION_OBSERVER_START_SCRIPT, MUTATION_OBSERVER_STOP_SCRIPT, ARIA_SNAPSHOT_SCRIPT, PORTAL_COUNT_SCRIPT, NEW_WINDOW_INSTRUMENT_SCRIPT, NEW_WINDOW_READ_SCRIPT } from '../classify/state-change.js';
 import type { AriaSnapshot } from '../types.js';
 import { classifyVisualAnomaliesConsistent } from '../classify/vision.js';
 import type { VisionClientInterface } from '../adapters/vision-client.js';
@@ -948,6 +948,8 @@ async function executeUiTestInner(
     }
     const portalRes = await scope.evaluate(PORTAL_COUNT_SCRIPT).catch(() => null);
     prePortalCount = typeof portalRes?.value === 'number' ? portalRes.value : 0;
+    // v0.54: instrument window.open so a new-tab/download click is observable post-action.
+    await scope.evaluate(NEW_WINDOW_INSTRUMENT_SCRIPT).catch(() => null);
   }
 
   try {
@@ -1234,6 +1236,7 @@ async function executeUiTestInner(
   // v0.45: post-action ARIA state + portal count (click actions only).
   let postAriaSnapshot: AriaSnapshot | undefined;
   let newPortalCount: number | undefined;
+  let openedNewWindowOrDownload: boolean | undefined;
   if (tc.action.kind === 'click' && tc.action.selector !== undefined) {
     const ariaRes = await scope.evaluate(ARIA_SNAPSHOT_SCRIPT).catch(() => null);
     const raw = ariaRes?.value as Record<string, unknown> | null | undefined;
@@ -1243,6 +1246,12 @@ async function executeUiTestInner(
     const portalRes = await scope.evaluate(PORTAL_COUNT_SCRIPT).catch(() => null);
     const postPortalCount = typeof portalRes?.value === 'number' ? portalRes.value : 0;
     newPortalCount = Math.max(0, postPortalCount - prePortalCount);
+    // v0.54: did the click open a new window/tab or trigger a download?
+    const nwRes = await scope.evaluate(NEW_WINDOW_READ_SCRIPT).catch(() => null);
+    const nw = nwRes?.value as { windowOpenCount?: number; anchorNewTab?: boolean } | null | undefined;
+    if (nw !== null && nw !== undefined) {
+      openedNewWindowOrDownload = (nw.windowOpenCount ?? 0) > 0 || nw.anchorNewTab === true;
+    }
   }
 
   const preState: PreState = {
@@ -1263,6 +1272,7 @@ async function executeUiTestInner(
     domMutationCount,
     ariaSnapshot: postAriaSnapshot,
     newPortalCount,
+    openedNewWindowOrDownload,
   };
 
   // V24: classifyReactErrors replaces classifyConsoleErrors — it emits hydration_mismatch,

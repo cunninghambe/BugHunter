@@ -33,6 +33,12 @@ export function classifyMissingStateChange(
   // If URL changed, or network completed, or there was a toast/error — not a missing state change
   if (urlChanged || hasToast || networkCompleted || hasConsoleError) return null;
 
+  // v0.54: the click opened a new window/tab or triggered a download (e.g.
+  // window.open(url, '_blank'), or an <a download>/target="_blank"). The result
+  // is carried off-page, so the current page legitimately shows no state change.
+  // Real spoonworks case: "Download label" → window.open('/api/.../download').
+  if (postState.openedNewWindowOrDownload === true) return null;
+
   // Option B (primary): ARIA signal — expanded/haspopup/controls changed → portal/popover opened
   if (ariaStateChanged(preState.ariaSnapshot, postState.ariaSnapshot)) return null;
 
@@ -133,5 +139,47 @@ export const PORTAL_COUNT_SCRIPT = `
 (function() {
   var sel = ${JSON.stringify(PORTAL_SELECTORS)};
   return document.body.querySelectorAll(sel).length;
+})()
+`;
+
+/**
+ * v0.54: Instrument window.open before a click fires, so a click that opens a
+ * new window/tab becomes observable. Counts the calls and suppresses the actual
+ * open (returns a benign stub) so the run does not leak orphan tabs. Read back
+ * with NEW_WINDOW_READ_SCRIPT after the action.
+ */
+export const NEW_WINDOW_INSTRUMENT_SCRIPT = `
+(function() {
+  window.__bhNewWindow = 0;
+  window.open = function() {
+    window.__bhNewWindow++;
+    return { closed: false, focus: function(){}, close: function(){}, blur: function(){}, postMessage: function(){}, location: { href: '' } };
+  };
+  return { ok: true };
+})()
+`;
+
+/**
+ * v0.54: After a click, report whether it opened a new window/tab (via the
+ * window.open counter installed by NEW_WINDOW_INSTRUMENT_SCRIPT) or targeted a
+ * download/new tab via the clicked element's nearest anchor (target="_blank" or
+ * a download attribute). Relies on window.__bhAriaSelector being set to the click
+ * target (already done in the pre-action click block).
+ */
+export const NEW_WINDOW_READ_SCRIPT = `
+(function() {
+  var anchorNewTab = false;
+  var sel = window.__bhAriaSelector;
+  if (sel) {
+    var el = document.querySelector(sel);
+    if (el && el.closest) {
+      var a = el.closest('a');
+      if (a) {
+        if (a.getAttribute('target') === '_blank') anchorNewTab = true;
+        if (a.hasAttribute('download')) anchorNewTab = true;
+      }
+    }
+  }
+  return { windowOpenCount: window.__bhNewWindow || 0, anchorNewTab: anchorNewTab };
 })()
 `;

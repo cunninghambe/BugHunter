@@ -384,6 +384,13 @@ export type PostState = {
   ariaSnapshot?: AriaSnapshot;
   /** v0.45: Number of portal/popover elements newly added to document.body post-action. */
   newPortalCount?: number;
+  /**
+   * v0.54: the action opened a new window/tab or triggered a download —
+   * window.open(), or a clicked <a target="_blank"> / <a download>. The result
+   * is carried off the current page, so classifyMissingStateChange treats the
+   * absence of in-page change as expected (returns null) rather than a bug.
+   */
+  openedNewWindowOrDownload?: boolean;
 };
 
 export type OccurrenceSummary = {
