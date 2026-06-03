@@ -79,6 +79,31 @@ describe('classifyMissingStateChange — happy paths', () => {
   });
 });
 
+describe('classifyMissingStateChange — new-window / download signal', () => {
+  it('returns null when the click opened a new window or triggered a download', () => {
+    // "Download label" button: onClick → window.open(url, '_blank'). The new tab
+    // carries the result; the current page legitimately shows no state change.
+    const r = classifyMissingStateChange(
+      makePre(),
+      makePost({ openedNewWindowOrDownload: true }),
+      makeAction({ selector: 'button[aria-label="Download label"]' }),
+      '/admin/orders/x',
+    );
+    expect(r).toBeNull();
+  });
+
+  it('still fires when openedNewWindowOrDownload is false and nothing else changed', () => {
+    const r = classifyMissingStateChange(
+      makePre(),
+      makePost({ openedNewWindowOrDownload: false }),
+      makeAction(),
+      '/admin/x',
+    );
+    expect(r).not.toBeNull();
+    expect(r!.kind).toBe('missing_state_change');
+  });
+});
+
 describe('classifyMissingStateChange — fires when truly nothing happened', () => {
   it('emits when click had no observable signal at all', () => {
     const r = classifyMissingStateChange(
